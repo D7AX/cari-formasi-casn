@@ -155,7 +155,7 @@ const SNAPSHOT_DATE = "27 Nov 2026";
 const DIRECT_URL = "https://api-rekrutmen.bkn.go.id/portal/api/spf";
 const REFRESH_MS = 10 * 60 * 1000;
 const $ = id => document.getElementById(id);
-let ALL = [], source = "snapshot", fetchedAt = SNAPSHOT_DATE, shown = 50, newIds = new Set();
+let srcLabel = "", ALL = [], source = "snapshot", fetchedAt = SNAPSHOT_DATE, shown = 50, newIds = new Set();
 const store = {
   get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch(e){ return d } },
   set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)) } catch(e){} }
@@ -175,11 +175,13 @@ function setData(rows, src, when){
   }
   fillSelects(); render();
   $("dot").className = "dot " + (src === "live" ? "live" : "snap");
-  $("srcText").textContent = (src === "live" ? "Data terbaru dari BKN, diambil " : src === "file" ? "Dari file Anda, " : "Data tersimpan per ") + fetchedAt;
+  $("srcText").textContent = (src === "live" ? "Data terbaru dari BKN, diambil " : src === "stale" ? "Data terakhir dari BKN, diambil " : src === "file" ? "Dari file Anda, " : "Data tersimpan per ") + fetchedAt;
+  srcLabel = $("srcText").textContent;
 }
 async function getJSON(url){
   const r = await fetch(url, {cache: "no-store"});
-  if (!r.ok) throw new Error("HTTP " + r.status);
+  if (!r.ok){ let m = ""; try { m = (await r.json()).error || "" } catch(e){} throw new Error("HTTP " + r.status + (m ? " - " + m : "")) }
+  getJSON.meta = {t: r.headers.get("X-Data-Time"), stale: r.headers.get("X-Stale"), err: r.headers.get("X-Error")};
   const j = await r.json();
   const rows = Array.isArray(j) ? j : j.data;
   if (!Array.isArray(rows)) throw new Error("Format data tidak dikenali");
@@ -188,18 +190,20 @@ async function getJSON(url){
 }
 async function load(){
   $("srcText").textContent = "Mengambil data...";
-  const tries = [["/api/data", "server lokal"], [DIRECT_URL, "langsung ke BKN"]];
+  const tries = [["/api/data", "server"], [DIRECT_URL, "langsung ke BKN"]];
   const errs = [];
   for (const [u, name] of tries){
     try {
-      const rows = await getJSON(u);
-      setData(rows, "live", new Date().toLocaleString("id-ID"));
-      $("msg").innerHTML = ""; return;
+      const rows = await getJSON(u), m = getJSON.meta || {};
+      const when = (m.t ? new Date(m.t * 1000) : new Date()).toLocaleString("id-ID");
+      setData(rows, m.stale ? "stale" : "live", when);
+      $("msg").innerHTML = m.stale ? '<div class="err">BKN tidak bisa dihubungi saat ini, jadi yang tampil adalah data terakhir yang berhasil diambil. Penyebab: ' + esc(m.err || "tidak diketahui") + '</div>' : "";
+      return;
     } catch(e){ errs.push(name + ": " + e.message) }
   }
   if (!ALL.length) setData(SNAPSHOT, "snapshot", SNAPSHOT_DATE);
-  else { $("dot").className = "dot snap" }
-  $("msg").innerHTML = '<div class="err">Gagal mengambil data terbaru (' + esc(errs.join("; ")) + '). Yang tampil adalah data tersimpan. Jalankan lewat server.py agar pengambilan data berhasil.</div>';
+  else { $("dot").className = "dot snap"; $("srcText").textContent = srcLabel }
+  $("msg").innerHTML = '<div class="err">Gagal mengambil data terbaru (' + esc(errs.join("; ")) + '). Yang tampil adalah data tersimpan. Buka ' + esc(typeof location !== "undefined" ? location.origin : "") + '/api/data di browser untuk melihat penyebab lengkapnya.</div>';
 }
 const scope = () => { const t = $("type").value; return t ? ALL.filter(r => r.jenis_pengadaan === t) : ALL };
 function uniq(f, rows = scope()){ return [...new Set(rows.map(f).filter(Boolean))].sort((a, b) => a.localeCompare(b, "id")) }
